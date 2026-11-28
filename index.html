@@ -2,7 +2,7 @@
 <html lang="en-GB" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -48,6 +48,11 @@
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 
   <style>
+    /* Prevent accidental double-tap zoom on cockpit buttons without disabling accessibility pinch-zoom */
+    button, a, input[type="range"] {
+      touch-action: manipulation;
+    }
+
     /* Custom OLED range slider styling for gloved/in-car touch control */
     input[type="range"] {
       -webkit-appearance: none;
@@ -117,7 +122,7 @@
         <div>
           <div class="flex items-center gap-2">
             <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white">STAGE<span class="text-amberRally">EYE</span> AI</h1>
-            <span class="text-[10px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">EDGE v1.1</span>
+            <span class="text-[10px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">EDGE v1.2</span>
           </div>
           <p class="text-[11px] text-zinc-400 hidden sm:block">On-Device Roadside Person Detection &amp; GPS Telemetry</p>
         </div>
@@ -161,12 +166,12 @@
     <section class="lg:col-span-8 flex flex-col gap-3">
 
       <!-- Camera + Canvas Overlay Container -->
-      <div id="viewport-shell" class="relative w-full aspect-video bg-panel rounded-2xl border border-panelBorder overflow-hidden shadow-2xl flex items-center justify-center">
+      <div id="viewport-shell" class="relative w-full aspect-video max-h-[72vh] bg-panel rounded-2xl border border-panelBorder overflow-hidden shadow-2xl flex items-center justify-center">
         <!-- Rear Camera Video Element -->
-        <video id="camera-video" class="w-full h-full object-cover hidden" playsinline muted autoplay></video>
+        <video id="camera-video" class="w-full h-full object-contain hidden" playsinline muted autoplay></video>
 
-        <!-- Transparent AI Bounding Box Overlay Canvas (object-cover synced to video) -->
-        <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full object-cover pointer-events-none"></canvas>
+        <!-- Transparent AI Bounding Box Overlay Canvas (object-contain synced to video) -->
+        <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full object-contain pointer-events-none"></canvas>
 
         <!-- Top HUD Overlay inside Camera -->
         <div id="hud-overlay" class="hidden absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
@@ -182,6 +187,11 @@
               <span id="hud-fps">0.0</span> FPS
             </div>
           </div>
+        </div>
+
+        <!-- Portrait Orientation Hint (shown if phone stream is vertical) -->
+        <div id="portrait-hint" class="hidden absolute top-14 left-1/2 -translate-x-1/2 bg-black/80 border border-amberRally/50 text-amberRally font-mono text-[11px] font-bold px-3 py-1 rounded-lg pointer-events-none whitespace-nowrap">
+          ROTATE TO LANDSCAPE FOR WIDE ROAD FOV
         </div>
 
         <!-- Bottom Cooldown + Torch Controls inside Camera -->
@@ -327,8 +337,20 @@
             <p class="text-[11px] text-zinc-400">Also flag cyclists, dogs, sheep &amp; cars</p>
           </div>
           <button id="btn-hazards" type="button" role="switch" aria-checked="false" onclick="toggleExtraHazards()"
-            class="w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center">
+            class="w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center shrink-0">
             <span id="hazards-knob" class="w-5 h-5 rounded-full bg-zinc-400 transition-transform"></span>
+          </button>
+        </div>
+
+        <!-- Thermal Eco Rate Toggle -->
+        <div class="pt-2 border-t border-panelBorder flex items-center justify-between gap-2">
+          <div>
+            <p class="text-xs font-semibold text-zinc-200">Thermal Eco Rate</p>
+            <p class="text-[11px] text-zinc-400">Cap AI at ~7 FPS to reduce dashboard heat</p>
+          </div>
+          <button id="btn-eco" type="button" role="switch" aria-checked="false" onclick="toggleEcoMode()"
+            class="w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center shrink-0">
+            <span id="eco-knob" class="w-5 h-5 rounded-full bg-zinc-400 transition-transform"></span>
           </button>
         </div>
       </div>
@@ -338,7 +360,7 @@
         <div class="flex items-center justify-between gap-2 mb-3">
           <div>
             <h2 class="text-xs font-mono uppercase tracking-widest text-zinc-400 font-bold">Sightings Log</h2>
-            <p class="text-[11px] text-zinc-500">Saved locally on this device</p>
+            <p class="text-[11px] text-zinc-500">Saved locally in IndexedDB</p>
           </div>
           <button id="btn-clear-all" type="button" onclick="handleClearSightingsClick()"
             class="text-xs font-semibold text-redRally hover:text-red-400 px-2.5 py-1.5 rounded-lg bg-redRally/10 border border-redRally/30 transition">
@@ -403,16 +425,22 @@
 
   <script>
     /**
-     * StageEye AI (EDGE v1.1) — Single-File Edge Vision & GPS Telemetry
+     * StageEye AI (EDGE v1.2) — Single-File Edge Vision & GPS Telemetry
      * Runs 100% client-side using TensorFlow.js (COCO-SSD) + Geolocation API.
      */
 
     const STORAGE_KEYS = {
       settings: 'stageeye_settings_v1',
-      sightings: 'stageeye_sightings_v1'
+      legacySightings: 'stageeye_sightings_v1'
     };
-    const MAX_STORED_SIGHTINGS = 120;
+    const IDB_CONFIG = {
+      name: 'stageeye_ai_db',
+      version: 1,
+      store: 'sightings'
+    };
+    const MAX_STORED_SIGHTINGS = 250;
     const MAX_CONSECUTIVE_DETECT_ERRORS = 5;
+    const ECO_FRAME_INTERVAL_MS = 140;
 
     // --- Application State ---
     const state = {
@@ -425,6 +453,7 @@
       consecutiveDetectErrors: 0,
       stream: null,
       rafId: null,
+      loopTimeoutId: null,
       gpsWatchId: null,
       wakeLock: null,
       wakeLockEnabled: true,
@@ -436,10 +465,12 @@
       cooldownSeconds: 4,
       lastCaptureTimestamp: 0,
       includeExtraHazards: false,
+      ecoMode: false,
       speedUnit: 'MPH', // 'MPH' or 'KMH'
       clearConfirmTimer: null,
       nextSightingId: 1,
       sightings: [],
+      dbPromise: null,
       gps: {
         lat: null,
         lon: null,
@@ -447,6 +478,9 @@
         accuracyM: null,
         heading: null,
         hasFix: false,
+        lastSpeedLat: null,
+        lastSpeedLon: null,
+        lastSpeedTimeMs: null,
         lastTrackLat: null,
         lastTrackLon: null,
         stageDistanceMeters: 0
@@ -472,7 +506,7 @@
     // --- Initialisation on Page Load ---
     window.addEventListener('DOMContentLoaded', async () => {
       loadPersistedSettings();
-      loadPersistedSightings();
+      await loadPersistedSightings();
       checkSecureContext();
       startGPSWatcher();
       videoEl.addEventListener('loadedmetadata', resizeOverlayCanvas);
@@ -485,7 +519,7 @@
     });
 
     /**
-     * Escaping Helpers (Safe HTML / XML / CSV generation)
+     * Validation & Escaping Helpers
      */
     function escapeHtml(str) {
       return String(str ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -515,15 +549,101 @@
       return str;
     }
 
+    function hasValidCoords(item) {
+      return Number.isFinite(item?.lat) && Number.isFinite(item?.lon);
+    }
+
+    function safeThumb(url) {
+      return typeof url === 'string' && url.startsWith('data:image/') ? escapeHtml(url) : '';
+    }
+
     /**
-     * LocalStorage Persistence (Calibration & Sightings)
+     * IndexedDB Persistence for Sightings + LocalStorage for Lightweight Calibration Settings
      */
+    function openSightingsDB() {
+      if (state.dbPromise) return state.dbPromise;
+      if (!('indexedDB' in window)) {
+        state.dbPromise = Promise.resolve(null);
+        return state.dbPromise;
+      }
+
+      state.dbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open(IDB_CONFIG.name, IDB_CONFIG.version);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_CONFIG.store)) {
+              db.createObjectStore(IDB_CONFIG.store, { keyPath: 'id' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => {
+            console.warn('IndexedDB open failed; using RAM fallback:', req.error);
+            resolve(null);
+          };
+        } catch (err) {
+          console.warn('IndexedDB unavailable:', err);
+          resolve(null);
+        }
+      });
+      return state.dbPromise;
+    }
+
+    async function idbGetAllSightings() {
+      const db = await openSightingsDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        const tx = db.transaction(IDB_CONFIG.store, 'readonly');
+        const req = tx.objectStore(IDB_CONFIG.store).getAll();
+        req.onsuccess = () => {
+          const items = Array.isArray(req.result) ? req.result : [];
+          items.sort((a, b) => (b.id || 0) - (a.id || 0));
+          resolve(items);
+        };
+        req.onerror = () => resolve(null);
+      });
+    }
+
+    async function idbPutSighting(record) {
+      const db = await openSightingsDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        const tx = db.transaction(IDB_CONFIG.store, 'readwrite');
+        tx.objectStore(IDB_CONFIG.store).put(record);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    }
+
+    async function idbDeleteSighting(id) {
+      const db = await openSightingsDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        const tx = db.transaction(IDB_CONFIG.store, 'readwrite');
+        tx.objectStore(IDB_CONFIG.store).delete(id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    }
+
+    async function idbClearSightings() {
+      const db = await openSightingsDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        const tx = db.transaction(IDB_CONFIG.store, 'readwrite');
+        tx.objectStore(IDB_CONFIG.store).clear();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    }
+
     function saveSettings() {
       try {
         localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify({
           confidenceThreshold: state.confidenceThreshold,
           cooldownSeconds: state.cooldownSeconds,
           includeExtraHazards: state.includeExtraHazards,
+          ecoMode: state.ecoMode,
           audioEnabled: state.audioEnabled,
           wakeLockEnabled: state.wakeLockEnabled,
           speedUnit: state.speedUnit
@@ -555,6 +675,10 @@
           state.includeExtraHazards = saved.includeExtraHazards;
           syncHazardsUI();
         }
+        if (typeof saved.ecoMode === 'boolean') {
+          state.ecoMode = saved.ecoMode;
+          syncEcoUI();
+        }
         if (typeof saved.audioEnabled === 'boolean') {
           state.audioEnabled = saved.audioEnabled;
           syncAudioUI();
@@ -566,34 +690,33 @@
         if (saved.speedUnit === 'MPH' || saved.speedUnit === 'KMH') {
           state.speedUnit = saved.speedUnit;
           syncSpeedUI();
+          syncDistanceUI();
         }
       } catch (err) {
         console.warn('Settings restore failed:', err);
       }
     }
 
-    function saveSightings() {
+    async function loadPersistedSightings() {
       try {
-        const capped = state.sightings.slice(0, MAX_STORED_SIGHTINGS);
-        localStorage.setItem(STORAGE_KEYS.sightings, JSON.stringify(capped));
-      } catch (err) {
-        try {
-          const trimmed = state.sightings.slice(0, Math.max(10, Math.floor(state.sightings.length / 2)));
-          localStorage.setItem(STORAGE_KEYS.sightings, JSON.stringify(trimmed));
-        } catch (_) {
-          console.warn('LocalStorage quota reached; keeping latest sightings in RAM.');
+        // Migrate any legacy localStorage sightings from v1.1 into IndexedDB
+        const legacyRaw = localStorage.getItem(STORAGE_KEYS.legacySightings);
+        if (legacyRaw) {
+          const legacyParsed = JSON.parse(legacyRaw);
+          if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
+            for (const item of legacyParsed) {
+              if (item && typeof item.id === 'number') {
+                await idbPutSighting(item);
+              }
+            }
+          }
+          localStorage.removeItem(STORAGE_KEYS.legacySightings);
         }
-      }
-    }
 
-    function loadPersistedSightings() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEYS.sightings);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          state.sightings = parsed;
-          const maxId = parsed.reduce((max, item) => (typeof item.id === 'number' && item.id > max ? item.id : max), 0);
+        const idbItems = await idbGetAllSightings();
+        if (Array.isArray(idbItems)) {
+          state.sightings = idbItems.slice(0, MAX_STORED_SIGHTINGS);
+          const maxId = state.sightings.reduce((max, item) => (typeof item.id === 'number' && item.id > max ? item.id : max), 0);
           state.nextSightingId = maxId + 1;
           renderSightingsLog();
         }
@@ -755,6 +878,10 @@
         cancelAnimationFrame(state.rafId);
         state.rafId = null;
       }
+      if (state.loopTimeoutId) {
+        clearTimeout(state.loopTimeoutId);
+        state.loopTimeoutId = null;
+      }
 
       if (state.stream) {
         state.stream.getTracks().forEach(track => track.stop());
@@ -764,10 +891,12 @@
       state.torchSupported = false;
       state.torchEnabled = false;
       document.getElementById('btn-torch').classList.add('hidden');
+      document.getElementById('portrait-hint').classList.add('hidden');
 
       videoEl.pause();
       videoEl.srcObject = null;
       videoEl.classList.add('hidden');
+      viewportShell.style.aspectRatio = '';
       document.getElementById('hud-overlay').classList.add('hidden');
       document.getElementById('cooldown-pill').classList.add('hidden');
       document.getElementById('standby-overlay').classList.remove('hidden');
@@ -810,6 +939,14 @@
       if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
         overlayCanvas.width = videoEl.videoWidth;
         overlayCanvas.height = videoEl.videoHeight;
+        viewportShell.style.aspectRatio = `${videoEl.videoWidth} / ${videoEl.videoHeight}`;
+
+        const portraitHint = document.getElementById('portrait-hint');
+        if (videoEl.videoHeight > videoEl.videoWidth) {
+          portraitHint.classList.remove('hidden');
+        } else {
+          portraitHint.classList.add('hidden');
+        }
       }
     }
 
@@ -862,14 +999,15 @@
     async function detectFrameLoop(runId) {
       if (!state.isRunning || runId !== state.runId) return;
 
+      const loopStart = performance.now();
+
       if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
         if (overlayCanvas.width !== videoEl.videoWidth || overlayCanvas.height !== videoEl.videoHeight) {
           resizeOverlayCanvas();
         }
 
-        const now = performance.now();
-        const delta = now - state.perf.lastFrameTime;
-        state.perf.lastFrameTime = now;
+        const delta = loopStart - state.perf.lastFrameTime;
+        state.perf.lastFrameTime = loopStart;
         if (delta > 0) {
           state.perf.fps = (state.perf.fps * 0.8) + ((1000 / delta) * 0.2);
           document.getElementById('hud-fps').textContent = state.perf.fps.toFixed(1);
@@ -929,7 +1067,17 @@
       }
 
       if (state.isRunning && runId === state.runId) {
-        state.rafId = requestAnimationFrame(() => detectFrameLoop(runId));
+        const frameDuration = performance.now() - loopStart;
+        const waitMs = state.ecoMode ? Math.max(0, ECO_FRAME_INTERVAL_MS - frameDuration) : 0;
+        if (waitMs > 0) {
+          state.loopTimeoutId = setTimeout(() => {
+            if (state.isRunning && runId === state.runId) {
+              state.rafId = requestAnimationFrame(() => detectFrameLoop(runId));
+            }
+          }, waitMs);
+        } else {
+          state.rafId = requestAnimationFrame(() => detectFrameLoop(runId));
+        }
       }
     }
 
@@ -994,6 +1142,7 @@
       state.speedUnit = state.speedUnit === 'MPH' ? 'KMH' : 'MPH';
       syncSpeedUI();
       syncDistanceUI();
+      renderSightingsLog();
       saveSettings();
     }
 
@@ -1039,6 +1188,8 @@
       captureCanvas.width = targetW;
       captureCanvas.height = targetH;
 
+      const testDetections = [{ class: 'person', score: 0.94, bbox: [targetW * 0.34, targetH * 0.20, targetW * 0.25, targetH * 0.56] }];
+
       if (hasLiveVideo) {
         captureCtx.drawImage(videoEl, 0, 0, targetW, targetH);
         const sourceW = overlayCanvas.width || videoEl.videoWidth;
@@ -1046,7 +1197,7 @@
         const scaleX = targetW / sourceW;
         const scaleY = targetH / sourceH;
         const scaledDetections = isManualTest
-          ? [{ class: 'person', score: 0.94, bbox: [targetW * 0.34, targetH * 0.22, targetW * 0.25, targetH * 0.56] }]
+          ? testDetections
           : detections.map(d => ({
               ...d,
               bbox: [d.bbox[0] * scaleX, d.bbox[1] * scaleY, d.bbox[2] * scaleX, d.bbox[3] * scaleY]
@@ -1055,9 +1206,10 @@
       } else {
         captureCtx.fillStyle = '#11161D';
         captureCtx.fillRect(0, 0, targetW, targetH);
+        burnBoxesOntoSnapshot(captureCtx, testDetections);
         captureCtx.fillStyle = '#F59E0B';
-        captureCtx.font = 'bold 16px monospace';
-        captureCtx.fillText('TEST TELEMETRY SNAPSHOT', 24, targetH / 2);
+        captureCtx.font = 'bold 14px monospace';
+        captureCtx.fillText('TEST TELEMETRY SNAPSHOT', 16, 26);
       }
 
       const now = new Date();
@@ -1067,7 +1219,7 @@
       const displaySpd = state.speedUnit === 'KMH' ? speedKmh : speedMph;
       const unitLabel = state.speedUnit === 'KMH' ? 'KM/H' : 'MPH';
       const speedLabel = displaySpd !== null ? `${displaySpd} ${unitLabel}` : 'NO GPS SPD';
-      const coordLabel = state.gps.hasFix && state.gps.lat !== null && state.gps.lon !== null
+      const coordLabel = state.gps.hasFix && hasValidCoords(state.gps)
         ? `${state.gps.lat.toFixed(5)}, ${state.gps.lon.toFixed(5)}`
         : 'NO GPS FIX';
 
@@ -1085,6 +1237,7 @@
         isoTime: now.toISOString(),
         displayTime: timeStr,
         label: isManualTest ? 'manual test' : topHit.class,
+        isTest: isManualTest,
         count: detections.length,
         confidence: Math.round(topHit.score * 100),
         lat: state.gps.lat,
@@ -1096,7 +1249,12 @@
       };
 
       state.sightings.unshift(record);
-      saveSightings();
+      if (state.sightings.length > MAX_STORED_SIGHTINGS) {
+        const dropped = state.sightings.slice(MAX_STORED_SIGHTINGS);
+        state.sightings = state.sightings.slice(0, MAX_STORED_SIGHTINGS);
+        dropped.forEach(item => idbDeleteSighting(item.id));
+      }
+      idbPutSighting(record);
       renderSightingsLog();
     }
 
@@ -1147,16 +1305,17 @@
         const speedVal = state.speedUnit === 'KMH' ? item.speedKmh : item.speedMph;
         const unitLabel = state.speedUnit === 'KMH' ? 'KM/H' : 'MPH';
         const speedStr = speedVal !== null && speedVal !== undefined ? `${speedVal} ${unitLabel}` : `-- ${unitLabel}`;
-        const hasCoords = item.lat !== null && item.lon !== null;
+        const hasCoords = hasValidCoords(item);
         const coordsStr = hasCoords ? `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}` : 'No GPS lock';
         const mapLink = hasCoords
           ? `<a href="https://www.google.com/maps?q=${item.lat},${item.lon}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-mono text-amberRally hover:underline">Map ↗</a>`
           : '';
+        const thumbSrc = safeThumb(item.thumbnail);
 
         return `
           <div class="bg-oled border border-panelBorder rounded-xl p-2.5 flex items-center gap-3">
             <button type="button" onclick="openSightingModal(${item.id})" class="shrink-0 rounded-lg overflow-hidden border border-zinc-800 hover:border-amberRally transition focus:outline-none">
-              <img src="${item.thumbnail}" alt="Sighting #${num}" class="w-24 h-16 object-cover block" />
+              <img src="${thumbSrc}" alt="Sighting #${num}" class="w-24 h-16 object-cover block bg-zinc-900" />
             </button>
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-1">
@@ -1185,16 +1344,16 @@
       if (idx === -1) return;
       const item = state.sightings[idx];
       const num = state.sightings.length - idx;
-      const hasCoords = item.lat !== null && item.lon !== null;
+      const hasCoords = hasValidCoords(item);
       const speedVal = state.speedUnit === 'KMH' ? item.speedKmh : item.speedMph;
       const unitLabel = state.speedUnit === 'KMH' ? 'KM/H' : 'MPH';
 
       document.getElementById('modal-title').textContent = `#${num} ${item.label.toUpperCase()} (${item.confidence}%)`;
-      document.getElementById('modal-img').src = item.thumbnail;
+      document.getElementById('modal-img').src = safeThumb(item.thumbnail);
       document.getElementById('modal-meta').innerHTML = `
         <div>Time: <span class="text-white">${escapeHtml(item.displayTime)}</span> (${escapeHtml(item.isoTime)})</div>
         <div>Speed: <span class="text-greenRally font-bold">${speedVal ?? '--'} ${unitLabel}</span></div>
-        <div>GPS: <span class="text-white">${hasCoords ? `${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}` : 'No GPS Fix'}</span>${item.accuracyM !== null ? ` (±${item.accuracyM}m)` : ''}</div>
+        <div>GPS: <span class="text-white">${hasCoords ? `${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}` : 'No GPS Fix'}</span>${Number.isFinite(item.accuracyM) ? ` (±${item.accuracyM}m)` : ''}</div>
       `;
 
       const mapLink = document.getElementById('modal-map-link');
@@ -1219,7 +1378,7 @@
 
     function deleteSighting(id) {
       state.sightings = state.sightings.filter(s => s.id !== id);
-      saveSightings();
+      idbDeleteSighting(id);
       renderSightingsLog();
     }
 
@@ -1239,7 +1398,7 @@
       clearTimeout(state.clearConfirmTimer);
       resetClearButton();
       state.sightings = [];
-      saveSightings();
+      idbClearSightings();
       renderSightingsLog();
     }
 
@@ -1251,7 +1410,7 @@
     }
 
     /**
-     * Live GPS Geolocation Watcher (Accurate null vs 0 speed + Stage Distance)
+     * Live GPS Geolocation Watcher (Speed fallback + Re-anchoring Stage Distance)
      */
     function startGPSWatcher() {
       const gpsBadge = document.getElementById('badge-gps');
@@ -1263,13 +1422,38 @@
       state.gpsWatchId = navigator.geolocation.watchPosition(
         (pos) => {
           const { latitude, longitude, speed, accuracy, heading } = pos.coords;
+          const nowMs = Date.now();
           state.gps.lat = latitude;
           state.gps.lon = longitude;
           state.gps.accuracyM = accuracy !== null && !Number.isNaN(accuracy) ? Math.round(accuracy) : null;
           state.gps.heading = heading;
           state.gps.hasFix = true;
 
-          state.gps.speedMps = (speed !== null && !Number.isNaN(speed) && speed >= 0) ? speed : null;
+          if (speed !== null && !Number.isNaN(speed) && speed >= 0) {
+            state.gps.speedMps = speed;
+          } else if (
+            state.gps.lastSpeedLat !== null &&
+            state.gps.lastSpeedLon !== null &&
+            state.gps.lastSpeedTimeMs !== null &&
+            (state.gps.accuracyM === null || state.gps.accuracyM <= 50)
+          ) {
+            const dtSec = (nowMs - state.gps.lastSpeedTimeMs) / 1000;
+            if (dtSec >= 0.5 && dtSec <= 10) {
+              const distM = haversineMeters(state.gps.lastSpeedLat, state.gps.lastSpeedLon, latitude, longitude);
+              const derivedSpeed = distM / dtSec;
+              if (distM < 1.5) {
+                state.gps.speedMps = 0;
+              } else if (derivedSpeed <= 90) {
+                state.gps.speedMps = derivedSpeed;
+              }
+            }
+          }
+
+          if (state.gps.accuracyM === null || state.gps.accuracyM <= 50) {
+            state.gps.lastSpeedLat = latitude;
+            state.gps.lastSpeedLon = longitude;
+            state.gps.lastSpeedTimeMs = nowMs;
+          }
 
           if (state.isRunning && (state.gps.accuracyM === null || state.gps.accuracyM <= 50)) {
             if (state.gps.lastTrackLat !== null && state.gps.lastTrackLon !== null) {
@@ -1279,6 +1463,10 @@
                 state.gps.lastTrackLat = latitude;
                 state.gps.lastTrackLon = longitude;
                 syncDistanceUI();
+              } else if (stepM > 500) {
+                // Re-anchor after a tunnel or GPS dropout so distance does not stall
+                state.gps.lastTrackLat = latitude;
+                state.gps.lastTrackLon = longitude;
               }
             } else {
               state.gps.lastTrackLat = latitude;
@@ -1453,10 +1641,10 @@
       btn.setAttribute('aria-checked', String(state.includeExtraHazards));
 
       if (state.includeExtraHazards) {
-        btn.className = 'w-12 h-7 rounded-full bg-amberRally/30 border border-amberRally p-1 transition flex items-center';
+        btn.className = 'w-12 h-7 rounded-full bg-amberRally/30 border border-amberRally p-1 transition flex items-center shrink-0';
         knob.className = 'w-5 h-5 rounded-full bg-amberRally translate-x-5 transition-transform';
       } else {
-        btn.className = 'w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center';
+        btn.className = 'w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center shrink-0';
         knob.className = 'w-5 h-5 rounded-full bg-zinc-400 translate-x-0 transition-transform';
       }
     }
@@ -1464,6 +1652,26 @@
     function toggleExtraHazards() {
       state.includeExtraHazards = !state.includeExtraHazards;
       syncHazardsUI();
+      saveSettings();
+    }
+
+    function syncEcoUI() {
+      const btn = document.getElementById('btn-eco');
+      const knob = document.getElementById('eco-knob');
+      btn.setAttribute('aria-checked', String(state.ecoMode));
+
+      if (state.ecoMode) {
+        btn.className = 'w-12 h-7 rounded-full bg-greenRally/30 border border-greenRally p-1 transition flex items-center shrink-0';
+        knob.className = 'w-5 h-5 rounded-full bg-greenRally translate-x-5 transition-transform';
+      } else {
+        btn.className = 'w-12 h-7 rounded-full bg-zinc-800 border border-zinc-700 p-1 transition flex items-center shrink-0';
+        knob.className = 'w-5 h-5 rounded-full bg-zinc-400 translate-x-0 transition-transform';
+      }
+    }
+
+    function toggleEcoMode() {
+      state.ecoMode = !state.ecoMode;
+      syncEcoUI();
       saveSettings();
     }
 
@@ -1487,15 +1695,20 @@
     }
 
     function exportGPX() {
-      const validGpsItems = state.sightings.filter(s => s.lat !== null && s.lon !== null);
-      if (validGpsItems.length === 0) {
+      const indexedGpsItems = state.sightings
+        .slice()
+        .reverse()
+        .map((s, idx) => ({ s, spotNum: idx + 1 }))
+        .filter(({ s }) => hasValidCoords(s));
+
+      if (indexedGpsItems.length === 0) {
         showBanner('<strong>No GPS Coordinates to Export:</strong> Ensure GPS lock is active while logging sightings before exporting a GPX file.');
         return;
       }
 
-      const waypointsXml = validGpsItems.slice().reverse().map((s, idx) => {
+      const waypointsXml = indexedGpsItems.map(({ s, spotNum }) => {
         const speedText = s.speedMph !== null && s.speedMph !== undefined ? `${s.speedMph} MPH` : 'Unknown speed';
-        const name = escapeXml(`Spot #${idx + 1}: ${s.label.toUpperCase()} (${s.confidence}%)`);
+        const name = escapeXml(`Spot #${spotNum}: ${s.label.toUpperCase()} (${s.confidence}%)`);
         const desc = escapeXml(`Detected ${s.label} (${s.confidence}% confidence) at ${speedText} on ${s.displayTime}`);
         return `  <wpt lat="${s.lat.toFixed(6)}" lon="${s.lon.toFixed(6)}">
     <time>${escapeXml(s.isoTime)}</time>
@@ -1525,7 +1738,7 @@ ${waypointsXml}
 
       const headers = ['Sighting_No', 'ISO_Timestamp', 'Local_Time', 'Object_Class', 'Confidence_Pct', 'Speed_MPH', 'Speed_KMH', 'Latitude', 'Longitude', 'Accuracy_Metres', 'Google_Maps_URL'];
       const rows = state.sightings.slice().reverse().map((s, idx) => {
-        const mapsUrl = (s.lat !== null && s.lon !== null) ? `https://www.google.com/maps?q=${s.lat},${s.lon}` : '';
+        const mapsUrl = hasValidCoords(s) ? `https://www.google.com/maps?q=${s.lat},${s.lon}` : '';
         return [
           idx + 1,
           s.isoTime,
@@ -1534,8 +1747,8 @@ ${waypointsXml}
           s.confidence,
           s.speedMph ?? '',
           s.speedKmh ?? '',
-          s.lat ?? '',
-          s.lon ?? '',
+          hasValidCoords(s) ? s.lat : '',
+          hasValidCoords(s) ? s.lon : '',
           s.accuracyM ?? '',
           mapsUrl
         ].map(escapeCsv).join(',');
@@ -1552,7 +1765,7 @@ ${waypointsXml}
       }
 
       const cardsHtml = state.sightings.slice().reverse().map((s, idx) => {
-        const hasCoords = s.lat !== null && s.lon !== null;
+        const hasCoords = hasValidCoords(s);
         const coordText = hasCoords ? `${s.lat.toFixed(6)}, ${s.lon.toFixed(6)}` : 'No GPS Fix';
         const speedVal = state.speedUnit === 'KMH' ? s.speedKmh : s.speedMph;
         const unitLabel = state.speedUnit === 'KMH' ? 'KM/H' : 'MPH';
@@ -1562,7 +1775,7 @@ ${waypointsXml}
 
         return `
           <div style="background:#0B0D10;border:1px solid #1E242D;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;">
-            <img src="${s.thumbnail}" alt="Sighting ${idx + 1}" style="width:100%;height:auto;display:block;border-bottom:1px solid #1E242D;" />
+            <img src="${safeThumb(s.thumbnail)}" alt="Sighting ${idx + 1}" style="width:100%;height:auto;display:block;border-bottom:1px solid #1E242D;" />
             <div style="padding:14px;">
               <div style="font-family:monospace;font-size:14px;font-weight:800;color:#EF4444;">#${idx + 1} — ${escapeHtml(s.label.toUpperCase())} (${s.confidence}%)</div>
               <div style="font-family:monospace;font-size:12px;color:#A1A1AA;margin-top:4px;">Time: ${escapeHtml(s.displayTime)} | Speed: ${speedVal ?? '--'} ${unitLabel}</div>
