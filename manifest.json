@@ -1,0 +1,19 @@
+{
+  "name": "StageEye AI",
+  "short_name": "StageEye",
+  "description": "On-device roadside person detection and GPS telemetry cockpit for rally and stage runs.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23000'/%3E%3Cg fill='none' stroke='%23F59E0B' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M10 20v-6a4 4 0 0 1 4-4h6M44 10h6a4 4 0 0 1 4 4v6M54 44v6a4 4 0 0 1-4 4h-6M20 54h-6a4 4 0 0 1-4-4v-6'/%3E%3Ccircle cx='32' cy='28' r='6'/%3E%3Cpath d='M20 48c2-6 7-9 12-9s10 3 12 9'/%3E%3C/g%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
